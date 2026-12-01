@@ -1,0 +1,21 @@
+name: Keep Render Backend Warm
+
+on:
+  schedule:
+    # Ping every 10 minutes to prevent Render free-tier 15-minute inactivity sleep
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping VYDRIVO backend health endpoint
+        run: |
+          status=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 45 --retry 2 --retry-delay 5 "https://vydrivo-backend.onrender.com/api/v1/health")
+          echo "Health check HTTP status: $status"
+          if [ "$status" -lt 200 ] || [ "$status" -ge 400 ]; then
+            echo "Warning: unexpected HTTP status $status"
+            exit 1
+          fi
