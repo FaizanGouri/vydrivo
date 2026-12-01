@@ -1,8 +1,31 @@
 import unittest
 from unittest.mock import patch, MagicMock
-from services.youtube import extract_video_info
+from services.youtube import extract_video_info, clear_inspect_cache
 
 class TestExtraction(unittest.TestCase):
+
+    def setUp(self):
+        clear_inspect_cache()
+
+    @patch("yt_dlp.YoutubeDL")
+    def test_extract_video_info_uses_ttl_cache(self, mock_ydl_class):
+        mock_ydl = MagicMock()
+        mock_ydl_class.return_value.__enter__.return_value = mock_ydl
+        mock_ydl.extract_info.return_value = {
+            "id": "cacheTest11",
+            "title": "Cached Video",
+            "thumbnail": "https://i.ytimg.com/vi/cacheTest11/maxresdefault.jpg",
+            "duration": 60,
+            "uploader": "Tester",
+            "formats": [{"height": 720, "vcodec": "avc1", "ext": "mp4"}],
+        }
+
+        first = extract_video_info("https://www.youtube.com/watch?v=cacheTest11")
+        second = extract_video_info("https://www.youtube.com/watch?v=cacheTest11")
+
+        self.assertEqual(first["title"], "Cached Video")
+        self.assertEqual(second["title"], "Cached Video")
+        self.assertEqual(mock_ydl.extract_info.call_count, 1)
 
     @patch("yt_dlp.YoutubeDL")
     def test_youtube_video_extraction_mock(self, mock_ydl_class):

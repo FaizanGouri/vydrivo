@@ -156,8 +156,9 @@ export default function Home() {
   const eventSourceRef = useRef<EventSource | null>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // Clean up SSE and polling on unmount
+  // Pre-warm backend on mount (reduces Render cold-start latency) & clean up SSE/polling on unmount
   useEffect(() => {
+    fetch(`${BACKEND_URL}/health`).catch(() => {});
     return () => {
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
@@ -175,7 +176,7 @@ export default function Home() {
   const [loaderText, setLoaderText] = useState("Gathering your favourite platforms…");
 
   useEffect(() => {
-    const MIN_TIME = 4200; // 4.2 seconds
+    const MIN_TIME = 1500; // 1.5 seconds snappy intro
     const steps: [number, string][] = [
       [0, "Gathering your favourite platforms…"],
       [30, "Mixing it all together…"],
@@ -244,6 +245,10 @@ export default function Home() {
     setJobStatus(null);
     setActiveJobId(null);
 
+    const slowTimer = setTimeout(() => {
+      setMsg("Waking up media server, almost ready…");
+    }, 5000);
+
     try {
       const res = await fetch(`${BACKEND_URL}/inspect`, {
         method: "POST",
@@ -269,6 +274,7 @@ export default function Home() {
         setError("Network error: Make sure backend server is running.");
       }
     } finally {
+      clearTimeout(slowTimer);
       setLoading(false);
     }
   };

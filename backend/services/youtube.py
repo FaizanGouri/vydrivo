@@ -1,9 +1,11 @@
 import re
 import os
 import sys
+import time
 import shutil
 import logging
-from typing import Dict, Any, List, Optional
+import threading
+from typing import Dict, Any, List, Optional, Tuple
 import yt_dlp
 from services.security import validate_url, safe_http_fetch, SecurityValidationError
 
@@ -396,13 +398,53 @@ def extract_youtube_oembed(url: str) -> Optional[Dict[str, Any]]:
         pass
     return None
 
+_INSPECT_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_INSPECT_CACHE_LOCK = threading.Lock()
+_INSPECT_CACHE_TTL_SECONDS = 300
+_INSPECT_CACHE_MAX_ENTRIES = 128
+
+def clear_inspect_cache() -> None:
+    """Clears the in-memory metadata inspection cache."""
+    with _INSPECT_CACHE_LOCK:
+        _INSPECT_CACHE.clear()
+
+def _get_cached_inspect(cache_key: str) -> Optional[Dict[str, Any]]:
+    now = time.monotonic()
+    with _INSPECT_CACHE_LOCK:
+        entry = _INSPECT_CACHE.get(cache_key)
+        if not entry:
+            return None
+        expires_at, data = entry
+        if now >= expires_at:
+            _INSPECT_CACHE.pop(cache_key, None)
+            return None
+        return dict(data)
+
+def _set_cached_inspect(cache_key: str, data: Dict[str, Any]) -> None:
+    now = time.monotonic()
+    with _INSPECT_CACHE_LOCK:
+        if len(_INSPECT_CACHE) >= _INSPECT_CACHE_MAX_ENTRIES:
+            # Evict expired entries first, then oldest entry
+            expired = [k for k, (exp, _) in _INSPECT_CACHE.items() if now >= exp]
+            for k in expired:
+                _INSPECT_CACHE.pop(k, None)
+            if len(_INSPECT_CACHE) >= _INSPECT_CACHE_MAX_ENTRIES:
+                oldest_key = next(iter(_INSPECT_CACHE))
+                _INSPECT_CACHE.pop(oldest_key, None)
+        _INSPECT_CACHE[cache_key] = (now + _INSPECT_CACHE_TTL_SECONDS, dict(data))
+
 def extract_video_info(url: str) -> Dict[str, Any]:
     """
     Extracts metadata, thumbnails, duration, and available quality formats
     using yt-dlp for YouTube, Instagram, Facebook, and Pinterest without downloading media.
     """
+    cache_key = url.strip()
+    cached = _get_cached_inspect(cache_key)
+    if cached is not None:
+        return cached
+
     # Normalize YouTube shorts or shortlinks to standard watch URLs for robust player extraction
-    clean_url = url.strip()
+    clean_url = cache_key
     if "youtube.com/shorts/" in clean_url:
         m = re.search(r'youtube\.com/shorts/([a-zA-Z0-9_-]{11})', clean_url)
         if m:
@@ -419,6 +461,9 @@ def extract_video_info(url: str) -> Dict[str, Any]:
         'no_warnings': False,
         'logger': ydl_logger,
         'extract_flat': False,
+        'socket_timeout': 8,
+        'retries': 1,
+        'extractor_retries': 1,
         'js_runtimes': get_js_runtime_config(),
         'remote_components': {'ejs:github'},
         'extractor_args': {
@@ -472,6 +517,7 @@ def extract_video_info(url: str) -> Dict[str, Any]:
             oembed_data = extract_youtube_oembed(clean_url)
             if oembed_data:
                 logger.info("Used YouTube oEmbed fallback for %s", clean_url)
+                _set_cached_inspect(cache_key, oembed_data)
                 return oembed_data
 
         if ydl_logger.encountered_429 or "429" in str(e) or "Too Many Requests" in str(e):
@@ -629,7 +675,7 @@ def extract_video_info(url: str) -> Dict[str, Any]:
             "type": "audio"
         })
 
-    return {
+    result = {
         "id": video_id,
         "url": url,
         "title": title,
@@ -642,6 +688,8 @@ def extract_video_info(url: str) -> Dict[str, Any]:
         "is_short": ("/shorts/" in url) or ("/reel" in url),
         "options": available_options
     }
+    _set_cached_inspect(cache_key, result)
+    return result
 
 def format_duration(seconds: Any) -> str:
     if not seconds:

@@ -289,7 +289,10 @@ class JobManager:
                 'quiet': True,
                 'no_warnings': False,
                 'logger': ydl_logger,
-                'socket_timeout': 15,
+                'socket_timeout': 10,
+                'retries': 2,
+                'fragment_retries': 2,
+                'concurrent_fragment_downloads': 4,
                 'js_runtimes': get_js_runtime_config(),
                 'remote_components': {'ejs:github'},
                 'extractor_args': {
